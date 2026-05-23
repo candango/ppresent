@@ -34,19 +34,56 @@ end
 --- @class ppresent.Slides
 
 --- @class ppresent.Slides
+--- @field meta table<string, string> The presentation metadata
 --- @field slides ppresent.Slide[] The slides of the file
+
+local function is_frontmatter_separator(line)
+    return line:match("^%s*%-%-%-%s*$") ~= nil
+end
+
+local function parse_frontmatter(lines)
+    local meta = {}
+    if not is_frontmatter_separator(lines[1] or "") then
+        return meta, lines
+    end
+
+    local body_start = nil
+    for index = 2, #lines do
+        if is_frontmatter_separator(lines[index]) then
+            body_start = index + 1
+            break
+        end
+
+        local key, value = lines[index]:match("^%s*([%w_-]+)%s*:%s*(.-)%s*$")
+        if key then
+            meta[key] = value
+        end
+    end
+
+    if body_start == nil then
+        return {}, lines
+    end
+
+    local body = {}
+    for index = body_start, #lines do
+        table.insert(body, lines[index])
+    end
+
+    return meta, body
+end
 
 --- Takes some lines and parse them into slides
 --- @param lines string[] The lines in the buffer
 --- @return ppresent.Slides
 local function parse_slides(lines)
-    local slides = { slides = {} }
+    local meta, slide_lines = parse_frontmatter(lines)
+    local slides = { meta = meta, slides = {} }
     local current_slide = {
         title = "",
         body = {},
     }
-    local separator = "^#"
-    for _, line in ipairs(lines) do
+    local separator = "^#%s+"
+    for _, line in ipairs(slide_lines) do
         if line:find(separator) then
             if #current_slide.title > 0 then
                 table.insert(slides.slides, current_slide)
@@ -145,10 +182,18 @@ M.start_presentation = function(opts)
     opts.bufnr = opts.bufnr or 0
     opts.start_hook = opts.start_hook or state.config.start_hook or nil
     opts.end_hook = opts.end_hook or state.config.end_hook or nil
+    local filetype = vim.bo[opts.bufnr].filetype
+    if not filetype:match("^markdown") then
+        return
+    end
     local lines = vim.api.nvim_buf_get_lines(opts.bufnr, 0, -1, false)
     state.parsed = parse_slides(lines)
     state.current_slide = 1
     state.title = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(opts.bufnr), ":t")
+    state.author = state.parsed.meta.author
+    if state.parsed.meta.title and state.parsed.meta.title ~= "" then
+        state.title = state.parsed.meta.title
+    end
     -- check if the file is a markdown
     if vim.bo[opts.bufnr].filetype ~= "markdown" then
         return
@@ -163,7 +208,12 @@ M.start_presentation = function(opts)
 
     foreach_float(function(_, float)
         vim.bo[float.buf].filetype = "markdown"
-        vim.api.nvim_win_set_option(float.win, "winhighlight", "Normal:PPresentWindowBackground,FloatBorder:PPresentWindowBackground")
+        vim.bo[float.buf].syntax = "markdown"
+        vim.api.nvim_set_option_value(
+            "winhighlight",
+            "Normal:PPresentWindowBackground,FloatBorder:PPresentWindowBackground",
+            { win = float.win }
+        )
     end)
 
     vim.bo[state.floats.header.buf].filetype = "markdown"
@@ -176,11 +226,15 @@ M.start_presentation = function(opts)
         local title = padding .. slide.title
         vim.api.nvim_buf_set_lines(state.floats.header.buf, 0, -1, false, { title })
         vim.api.nvim_buf_set_lines(state.floats.body.buf, 0, -1, false, slide.body)
+        local presentation_label = state.title
+        if state.author and state.author ~= "" then
+            presentation_label = string.format("%s | %s", presentation_label, state.author)
+        end
         local footer = string.format(
             " %d / %d | %s",
             state.current_slide,
             #state.parsed.slides,
-            state.title
+            presentation_label
         )
         vim.api.nvim_buf_set_lines(state.floats.footer.buf, 0, -1, false, { footer })
     end
