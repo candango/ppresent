@@ -18,6 +18,7 @@ local state = {
     config = {},
     parsed = {},
     current_slide = 1,
+    current_step = 1,
     floats = {},
     presenting = false,
 }
@@ -30,7 +31,8 @@ end
 
 --- @class ppresent.Slide
 --- @field title string The title of the slide
---- @field body string[] The body of the slide
+--- @field body string[] The full body of the slide
+--- @field steps string[][] The render states of the slide body
 --- @class ppresent.Slides
 
 --- @class ppresent.Slides
@@ -72,6 +74,33 @@ local function parse_frontmatter(lines)
     return meta, body
 end
 
+local function copy_lines(lines)
+    local copied = {}
+    for _, line in ipairs(lines) do
+        table.insert(copied, line)
+    end
+    return copied
+end
+
+local function parse_slide_steps(body)
+    local steps = {}
+    local current = {}
+
+    for _, line in ipairs(body) do
+        if line:match("^%s*<!%-%-%s*step%s*%-%->%s*$") then
+            table.insert(steps, copy_lines(current))
+        elseif line:match("^%s*<!%-%-%s*replace%s*%-%->%s*$") then
+            table.insert(steps, copy_lines(current))
+            current = {}
+        else
+            table.insert(current, line)
+        end
+    end
+
+    table.insert(steps, copy_lines(current))
+    return steps
+end
+
 --- Takes some lines and parse them into slides
 --- @param lines string[] The lines in the buffer
 --- @return ppresent.Slides
@@ -81,26 +110,30 @@ local function parse_slides(lines)
     local current_slide = {
         title = "",
         body = {},
+        steps = {},
     }
     local separator = "^#%s+"
+
+    local function append_slide(slide)
+        slide.steps = parse_slide_steps(slide.body)
+        table.insert(slides.slides, slide)
+    end
+
     for _, line in ipairs(slide_lines) do
         if line:find(separator) then
             if #current_slide.title > 0 then
-                table.insert(slides.slides, current_slide)
+                append_slide(current_slide)
             end
             current_slide = {
                 title = line,
                 body = {},
+                steps = {},
             }
         else
             table.insert(current_slide.body, line)
-            current_slide = {
-                title = current_slide.title,
-                body = current_slide.body,
-            }
         end
     end
-    table.insert(slides.slides, current_slide)
+    append_slide(current_slide)
     return slides
 end
 
@@ -189,6 +222,7 @@ M.start_presentation = function(opts)
     local lines = vim.api.nvim_buf_get_lines(opts.bufnr, 0, -1, false)
     state.parsed = parse_slides(lines)
     state.current_slide = 1
+    state.current_step = 1
     state.title = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(opts.bufnr), ":t")
     state.author = state.parsed.meta.author
     if state.parsed.meta.title and state.parsed.meta.title ~= "" then
@@ -225,7 +259,13 @@ M.start_presentation = function(opts)
         local padding = string.rep(" ", (width - #slide.title) / 2)
         local title = padding .. slide.title
         vim.api.nvim_buf_set_lines(state.floats.header.buf, 0, -1, false, { title })
-        vim.api.nvim_buf_set_lines(state.floats.body.buf, 0, -1, false, slide.body)
+        vim.api.nvim_buf_set_lines(
+            state.floats.body.buf,
+            0,
+            -1,
+            false,
+            slide.steps[state.current_step] or slide.body
+        )
         local presentation_label = state.title
         if state.author and state.author ~= "" then
             presentation_label = string.format("%s | %s", presentation_label, state.author)
@@ -240,12 +280,23 @@ M.start_presentation = function(opts)
     end
 
     present_keymap("n", "n", function ()
-        state.current_slide = math.min(state.current_slide + 1, #state.parsed.slides)
+        local slide = state.parsed.slides[state.current_slide]
+        if state.current_step < #slide.steps then
+            state.current_step = state.current_step + 1
+        else
+            state.current_slide = math.min(state.current_slide + 1, #state.parsed.slides)
+            state.current_step = 1
+        end
         set_slide_content(state.current_slide)
     end)
 
     present_keymap("n", "p", function ()
-        state.current_slide = math.max(state.current_slide - 1, 1)
+        if state.current_step > 1 then
+            state.current_step = state.current_step - 1
+        else
+            state.current_slide = math.max(state.current_slide - 1, 1)
+            state.current_step = #state.parsed.slides[state.current_slide].steps
+        end
         set_slide_content(state.current_slide)
     end)
 
