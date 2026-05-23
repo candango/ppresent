@@ -88,6 +88,7 @@ local function create_window_configurations()
             style = "minimal",
             col = 1,
             row = 0,
+            border = { " ", " ", " ", " ", " ", " ", " ", " ", },
             zindex = 1,
         },
         header = {
@@ -103,10 +104,10 @@ local function create_window_configurations()
         body = {
             relative = "editor",
             width = width - 8,
-            height = body_height,
+            height = body_height-1,
             style = "minimal",
-            col = 8,
-            row = 4,
+            col = 2,
+            row = 3,
             border = { " ", " ", " ", " ", " ", " ", " ", " ", },
         },
         footer = {
@@ -114,6 +115,7 @@ local function create_window_configurations()
             width = width,
             height = 1,
             style = "minimal",
+            border = "rounded",
             -- TODO: Just a border on the top?
             -- border = "rounded",
             col = 1,
@@ -248,8 +250,5 @@ M.start_presentation = function(opts)
     set_slide_content(state.current_slide)
     state.presenting = true
 end
-
-
-M.start_presentation({bufnr = 22})
 
 return M
